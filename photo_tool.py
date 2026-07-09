@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from multiprocessing import Pool
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -31,9 +32,11 @@ def average_hash(path):
 
 
 def group_by_hash(files):
+    with Pool() as pool:
+        hashes = pool.map(average_hash, files)
+
     groups = {}
-    for path in files:
-        file_hash = average_hash(path)
+    for path, file_hash in zip(files, hashes):
         groups.setdefault(file_hash, []).append(path)
     return groups
 
@@ -90,7 +93,14 @@ def review_group(files):
     subprocess.run(["open", "-g", str(sheet_path)])
 
     while True:
-        answer = input("Keep which? (comma-separated indices, e.g. 1,3): ")
+        answer = input("Keep which? (comma-separated indices, 'a' for all, '0' for none): ").strip()
+        if answer.lower() == "a":
+            keep_indices = set(range(1, len(files) + 1))
+            break
+        if answer == "0":
+            keep_indices = set()
+            break
+
         indices = [chunk.strip() for chunk in answer.split(",") if chunk.strip()]
         if indices and all(chunk.isdigit() and 1 <= int(chunk) <= len(files) for chunk in indices):
             keep_indices = {int(chunk) for chunk in indices}
@@ -123,11 +133,16 @@ def main():
     files = find_image_files(photo_dir)
     groups = group_by_hash(files)
 
+    review_needed = [group_files for group_files in groups.values() if len(group_files) > 1]
+    total = len(review_needed)
+
     decisions = {}
+    for index, group_files in enumerate(review_needed, start=1):
+        print(f"\nComparison {index}/{total}")
+        decisions.update(review_group(group_files))
+
     for group_files in groups.values():
-        if len(group_files) > 1:
-            decisions.update(review_group(group_files))
-        else:
+        if len(group_files) == 1:
             decisions[group_files[0].name] = True
 
     output_path = photo_dir.parent / f"{photo_dir.name}_decisions.py"
